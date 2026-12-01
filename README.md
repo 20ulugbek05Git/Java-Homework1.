@@ -478,3 +478,367 @@ public class NumbersTest {
 
 
 ```
+package game2048;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.prefs.Preferences;
+import javax.swing.*;
+
+/**
+ * 2048 게임 (Swing GUI)
+ * 조작: 방향키 또는 WASD 로 이동, R 새 게임, Z 한 번 되돌리기
+ */
+public class Game2048 extends JPanel {
+
+    private static final int SIZE = 4;
+    private static final int TILE = 100;
+    private static final int GAP = 12;
+    private static final int TOP = 110;           // 위쪽 점수판 높이
+    private static final int BOARD = SIZE * TILE + (SIZE + 1) * GAP;
+
+    private static final Color BG = new Color(0x1E2230);
+    private static final Color BOARD_BG = new Color(0x2B3042);
+    private static final Color EMPTY = new Color(0x363C52);
+    private static final Color TEXT = new Color(0xECEFF7);
+    private static final Color MUTED = new Color(0x9AA3BD);
+
+    private int[][] grid = new int[SIZE][SIZE];
+    private int[][] prevGrid;
+    private int score, prevScore, best;
+    private boolean won, keepGoing, over;
+    private final Random rnd = new Random();
+    private final Preferences prefs = Preferences.userNodeForPackage(Game2048.class);
+
+    // 새로 생긴 타일 / 합쳐진 타일 표시용 (짧은 확대 효과)
+    private final boolean[][] fresh = new boolean[SIZE][SIZE];
+    private final boolean[][] merged = new boolean[SIZE][SIZE];
+    private float pop = 1f;
+    private final Timer popTimer;
+
+    public Game2048() {
+        setPreferredSize(new Dimension(BOARD + 40, BOARD + TOP + 40));
+        setBackground(BG);
+        setFocusable(true);
+        best = prefs.getInt("best", 0);
+
+        popTimer = new Timer(15, e -> {
+            pop = Math.min(1f, pop + 0.12f);
+            if (pop >= 1f) ((Timer) e.getSource()).stop();
+            repaint();
+        });
+
+        addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                switch (e.getKeyCode()) {
+                    case KeyEvent.VK_LEFT, KeyEvent.VK_A -> move(0);
+                    case KeyEvent.VK_UP, KeyEvent.VK_W -> move(1);
+                    case KeyEvent.VK_RIGHT, KeyEvent.VK_D -> move(2);
+                    case KeyEvent.VK_DOWN, KeyEvent.VK_S -> move(3);
+                    case KeyEvent.VK_R -> newGame();
+                    case KeyEvent.VK_Z -> undo();
+                    case KeyEvent.VK_ENTER -> { if (won && !keepGoing) { keepGoing = true; repaint(); } }
+                    default -> { }
+                }
+            }
+        });
+
+        addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+                if (newGameButton().contains(e.getPoint())) newGame();
+            }
+        });
+
+        newGame();
+    }
+
+    private Rectangle newGameButton() {
+        return new Rectangle(20 + BOARD - 130, 62, 130, 36);
+    }
+
+    private void newGame() {
+        grid = new int[SIZE][SIZE];
+        prevGrid = null;
+        score = 0;
+        won = keepGoing = over = false;
+        clearMarks();
+        addRandom();
+        addRandom();
+        startPop();
+    }
+
+    private void undo() {
+        if (prevGrid == null) return;
+        grid = prevGrid;
+        score = prevScore;
+        prevGrid = null;
+        over = false;
+        clearMarks();
+        repaint();
+    }
+
+    private void clearMarks() {
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++) { fresh[r][c] = false; merged[r][c] = false; }
+    }
+
+    private void addRandom() {
+        List<int[]> empty = new ArrayList<>();
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++)
+                if (grid[r][c] == 0) empty.add(new int[]{r, c});
+        if (empty.isEmpty()) return;
+        int[] p = empty.get(rnd.nextInt(empty.size()));
+        grid[p[0]][p[1]] = rnd.nextInt(10) == 0 ? 4 : 2;
+        fresh[p[0]][p[1]] = true;
+    }
+
+    /** dir: 0=왼쪽, 1=위, 2=오른쪽, 3=아래. 판을 돌려서 항상 '왼쪽으로 밀기'로 처리 */
+    private void move(int dir) {
+        if (over || (won && !keepGoing)) return;
+
+        int[][] before = copy(grid);
+        int beforeScore = score;
+        clearMarks();
+
+        int[][] g = rotate(grid, dir);
+        boolean[][] m = new boolean[SIZE][SIZE];
+        boolean moved = false;
+
+        for (int r = 0; r < SIZE; r++) {
+            int[] line = new int[SIZE];
+            int n = 0;
+            for (int c = 0; c < SIZE; c++) if (g[r][c] != 0) line[n++] = g[r][c];
+
+            int[] out = new int[SIZE];
+            int k = 0;
+            for (int i = 0; i < n; i++) {
+                if (i + 1 < n && line[i] == line[i + 1]) {
+                    out[k] = line[i] * 2;
+                    score += out[k];
+                    m[r][k] = true;
+                    if (out[k] == 2048) won = true;
+                    i++;
+                } else {
+                    out[k] = line[i];
+                }
+                k++;
+            }
+            for (int c = 0; c < SIZE; c++) {
+                if (g[r][c] != out[c]) moved = true;
+                g[r][c] = out[c];
+            }
+        }
+
+        if (!moved) return;
+
+        grid = rotateBack(g, dir);
+        boolean[][] mb = rotateBackBool(m, dir);
+        for (int r = 0; r < SIZE; r++) System.arraycopy(mb[r], 0, merged[r], 0, SIZE);
+
+        prevGrid = before;
+        prevScore = beforeScore;
+        addRandom();
+
+        if (score > best) { best = score; prefs.putInt("best", best); }
+        if (!canMove()) over = true;
+        startPop();
+    }
+
+    private boolean canMove() {
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++) {
+                if (grid[r][c] == 0) return true;
+                if (c + 1 < SIZE && grid[r][c] == grid[r][c + 1]) return true;
+                if (r + 1 < SIZE && grid[r][c] == grid[r + 1][c]) return true;
+            }
+        return false;
+    }
+
+    private void startPop() {
+        pop = 0.5f;
+        popTimer.restart();
+        repaint();
+    }
+
+    // ---------- 판 돌리기 (시계 반대 방향으로 dir 번) ----------
+    private static int[][] copy(int[][] a) {
+        int[][] b = new int[SIZE][];
+        for (int i = 0; i < SIZE; i++) b[i] = a[i].clone();
+        return b;
+    }
+
+    private static int[][] rotCCW(int[][] a) {
+        int[][] b = new int[SIZE][SIZE];
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++)
+                b[SIZE - 1 - c][r] = a[r][c];
+        return b;
+    }
+
+    private static int[][] rotCW(int[][] a) {
+        int[][] b = new int[SIZE][SIZE];
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++)
+                b[c][SIZE - 1 - r] = a[r][c];
+        return b;
+    }
+
+    private static int[][] rotate(int[][] a, int dir) {
+        int[][] b = copy(a);
+        for (int i = 0; i < dir; i++) b = rotCCW(b);
+        return b;
+    }
+
+    private static int[][] rotateBack(int[][] a, int dir) {
+        int[][] b = copy(a);
+        for (int i = 0; i < dir; i++) b = rotCW(b);
+        return b;
+    }
+
+    private static boolean[][] rotateBackBool(boolean[][] a, int dir) {
+        int[][] t = new int[SIZE][SIZE];
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++) t[r][c] = a[r][c] ? 1 : 0;
+        t = rotateBack(t, dir);
+        boolean[][] b = new boolean[SIZE][SIZE];
+        for (int r = 0; r < SIZE; r++)
+            for (int c = 0; c < SIZE; c++) b[r][c] = t[r][c] == 1;
+        return b;
+    }
+
+    // ---------- 그리기 ----------
+    private static Color tileColor(int v) {
+        return switch (v) {
+            case 2 -> new Color(0x4A5578);
+            case 4 -> new Color(0x51658F);
+            case 8 -> new Color(0x2F8F9D);
+            case 16 -> new Color(0x2BA88B);
+            case 32 -> new Color(0x6DB34F);
+            case 64 -> new Color(0xC2A23A);
+            case 128 -> new Color(0xE08A3C);
+            case 256 -> new Color(0xE36A4A);
+            case 512 -> new Color(0xD94C6A);
+            case 1024 -> new Color(0xB04DC9);
+            case 2048 -> new Color(0x7B5CFF);
+            default -> new Color(0x111111);
+        };
+    }
+
+    @Override
+    protected void paintComponent(Graphics g0) {
+        super.paintComponent(g0);
+        Graphics2D g = (Graphics2D) g0;
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        int ox = 20, oy = TOP;
+
+        // 제목과 점수
+        g.setColor(TEXT);
+        g.setFont(new Font("SansSerif", Font.BOLD, 44));
+        g.drawString("2048", ox, 60);
+        drawScoreBox(g, ox + BOARD - 230, 12, "점수", score);
+        drawScoreBox(g, ox + BOARD - 110, 12, "최고", best);
+
+        g.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        g.setColor(MUTED);
+        g.drawString("방향키/WASD 이동 · Z 되돌리기 · R 새 게임", ox, 88);
+
+        Rectangle b = newGameButton();
+        g.setColor(new Color(0x7B5CFF));
+        g.fillRoundRect(b.x, b.y, b.width, b.height, 10, 10);
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("SansSerif", Font.BOLD, 15));
+        drawCentered(g, "새 게임", b.x + b.width / 2, b.y + b.height / 2);
+
+        // 판
+        g.setColor(BOARD_BG);
+        g.fillRoundRect(ox, oy, BOARD, BOARD, 16, 16);
+
+        for (int r = 0; r < SIZE; r++) {
+            for (int c = 0; c < SIZE; c++) {
+                int x = ox + GAP + c * (TILE + GAP);
+                int y = oy + GAP + r * (TILE + GAP);
+                int v = grid[r][c];
+                if (v == 0) {
+                    g.setColor(EMPTY);
+                    g.fillRoundRect(x, y, TILE, TILE, 10, 10);
+                    continue;
+                }
+                float s = 1f;
+                if (fresh[r][c]) s = pop;
+                else if (merged[r][c]) s = 1f + 0.12f * (float) Math.sin(Math.PI * pop);
+                int w = Math.round(TILE * s);
+                int dx = x + (TILE - w) / 2, dy = y + (TILE - w) / 2;
+                g.setColor(tileColor(v));
+                g.fillRoundRect(dx, dy, w, w, 10, 10);
+
+                g.setColor(Color.WHITE);
+                int fs = v < 100 ? 44 : v < 1000 ? 38 : v < 10000 ? 30 : 24;
+                g.setFont(new Font("SansSerif", Font.BOLD, Math.max(10, Math.round(fs * s))));
+                drawCentered(g, String.valueOf(v), x + TILE / 2, y + TILE / 2);
+            }
+        }
+
+        if (over) overlay(g, ox, oy, "게임 오버", "R: 새 게임   Z: 되돌리기");
+        else if (won && !keepGoing) overlay(g, ox, oy, "2048 달성!", "Enter: 계속하기   R: 새 게임");
+    }
+
+   ### GUI 2048
+   
+   ```
+
+
+    private void drawScoreBox(Graphics2D g, int x, int y, String label, int value) {
+        g.setColor(BOARD_BG);
+        g.fillRoundRect(x, y, 100, 44, 10, 10);
+        g.setColor(MUTED);
+        g.setFont(new Font("SansSerif", Font.BOLD, 11));
+        drawCentered(g, label, x + 50, y + 13);
+        g.setColor(TEXT);
+        g.setFont(new Font("SansSerif", Font.BOLD, 18));
+        drawCentered(g, String.valueOf(value), x + 50, y + 31);
+    }
+
+    private void overlay(Graphics2D g, int ox, int oy, String title, String sub) {
+        g.setColor(new Color(20, 22, 32, 200));
+        g.fillRoundRect(ox, oy, BOARD, BOARD, 16, 16);
+        g.setColor(TEXT);
+        g.setFont(new Font("SansSerif", Font.BOLD, 40));
+        drawCentered(g, title, ox + BOARD / 2, oy + BOARD / 2 - 16);
+        g.setColor(MUTED);
+        g.setFont(new Font("SansSerif", Font.PLAIN, 15));
+        drawCentered(g, sub, ox + BOARD / 2, oy + BOARD / 2 + 28);
+    }
+
+    private static void drawCentered(Graphics2D g, String s, int cx, int cy) {
+        FontMetrics fm = g.getFontMetrics();
+        int x = cx - fm.stringWidth(s) / 2;
+        int y = cy - (fm.getAscent() + fm.getDescent()) / 2 + fm.getAscent();
+        g.drawString(s, x, y);
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            JFrame f = new JFrame("2048");
+            Game2048 game = new Game2048();
+            f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+            f.setContentPane(game);
+            f.pack();
+            f.setResizable(false);
+            f.setLocationRelativeTo(null);
+            f.setVisible(true);
+            game.requestFocusInWindow();
+        });
+    }
+}
+```
+
+<img width="616" height="832" alt="image" src="https://github.com/user-attachments/assets/bee8d04e-1dea-4afd-8544-3cabd0974309" />
