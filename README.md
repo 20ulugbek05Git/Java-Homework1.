@@ -793,9 +793,8 @@ public class Game2048 extends JPanel {
 
    ### GUI 2048
    
+   
    ```
-
-
     private void drawScoreBox(Graphics2D g, int x, int y, String label, int value) {
         g.setColor(BOARD_BG);
         g.fillRoundRect(x, y, 100, 44, 10, 10);
@@ -839,6 +838,7 @@ public class Game2048 extends JPanel {
         });
     }
 }
-```
+``` <img width="616" height="832" alt="image" src="https://github.com/user-attachments/assets/a7943a09-8187-4e8c-ab85-1acdbce820ff" />
 
-<img width="616" height="832" alt="image" src="https://github.com/user-attachments/assets/bee8d04e-1dea-4afd-8544-3cabd0974309" />
+
+
